@@ -12,7 +12,7 @@
 #include "usbd_cdc_if.h"
 
 extern uint8_t CDC_Transmit_FS(uint8_t* Buf, uint16_t Len);
-extern volatile int32_t speed;
+extern volatile int speed;
 uint8_t usb_rx_buffer[CDC_DATA_FS_MAX_PACKET_SIZE + 1];
 
 void process_command(uint8_t* usb_rx_buffer)

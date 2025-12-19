@@ -20,6 +20,8 @@
 #define GYRO_XOUT_H			0x43U
 #define WHO_AM_I_REG		0x75U
 
+#define RAD_TO_DEG 			57.2957795
+
 typedef struct
 {
 	// comment not use variable
@@ -31,11 +33,13 @@ typedef struct
 //	int16_t GYRO_Z;
     int16_t Accel_Y_Offset;
     int16_t Accel_Z_Offset;
+    float GYRO_X_Offset;
 }MPUData;
 
 
 void MPU6050_Init(I2C_HandleTypeDef *handle);
 void MPU6050_Read_Accel(I2C_HandleTypeDef *handle, volatile MPUData *d);
 void MPU6050_Read_Data(I2C_HandleTypeDef *handle, volatile MPUData *d);
+float MPU6050_Calib(I2C_HandleTypeDef *handle, MPUData *o);
 //void MPU6050
 #endif /* SRC_MPU6050_H_ */

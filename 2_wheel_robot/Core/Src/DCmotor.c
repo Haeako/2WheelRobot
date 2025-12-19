@@ -13,16 +13,28 @@
 // ------------------------------------------------------
 void DCmotor_setSpeed(DCmotor *m, float percent)
 {
-    // Giới hạn đúng 0–100%
     if (percent > 100.0f) percent = 100.0f;
-    if (percent < 0.0f)  percent = 0.0f;
-//    percent = 80;
-    uint32_t arr   = m->pwm_tim->Init.Period;
-    uint32_t pulse = (uint32_t)((percent * arr) / 100.0f);
+    if (percent < 0.0f)   percent = 0.0f;
+
+    // Giả sử động cơ cần ít nhất 15% PWM để bắt đầu quay (cần thực nghiệm)
+    float min_duty =3.0f;
+
+    uint32_t arr = m->pwm_tim->Init.Period;
+    uint32_t pulse = 0;
+
+    if (percent > 0.0f)
+    {
+        // Map từ 0-100% thành min_duty-100%
+//        float output_curve = min_duty + (percent * (100.0f - min_duty) / 100.0f);
+        pulse = (uint32_t)((percent * arr) / 100.0f);
+    }
+    else
+    {
+        pulse = 0;
+    }
 
     __HAL_TIM_SET_COMPARE(m->pwm_tim, m->pwm_channel, pulse);
 }
-
 
 // ------------------------------------------------------
 // Set direction pins

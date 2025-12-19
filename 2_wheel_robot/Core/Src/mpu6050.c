@@ -7,7 +7,7 @@ void MPU6050_Init(I2C_HandleTypeDef *handle){
 	HAL_I2C_Mem_Read (handle, MPU6050_ADDR, WHO_AM_I_REG, 1, &check, 1, 1000);
 	if (check == 0x68){
 		data = 0;
-		HAL_GPIO_WritePin(GPIOC,GPIO_PIN_13, GPIO_PIN_RESET);
+//		HAL_GPIO_WritePin(GPIOC,GPIO_PIN_13, GPIO_PIN_RESET);
 		//HAL_StatusTypeDef HAL_I2C_Mem_Write(I2C_HandleTypeDef *hi2c, uint16_t DevAddress, uint16_t MemAddress, uint16_t MemAddSize, uint8_t *pdata, uint16_t Size, uint32_t Timeout)
 		HAL_I2C_Mem_Write(handle, MPU6050_ADDR, PWR_MGMT_1, 1, &data, 1, 1000);
 		data = 0x07;
@@ -56,16 +56,27 @@ void MPU6050_Read_Data(I2C_HandleTypeDef *handle, volatile MPUData *d)
 	MPU6050_Read_Accel(handle, d);
 }
 
-void MPU6050_CalibAccel(I2C_HandleTypeDef *handle, volatile MPUData  *o){
+float MPU6050_Calib(I2C_HandleTypeDef *handle, MPUData *o){
+
     // Simple calibration: assumes robot is held upright at start
 	long sumY = 0, sumZ = 0;
+    int32_t sum = 0;
+    const int N = 200;
 
-	for (int i = 0; i < 100; i++) {
-		MPU6050_Read_Accel(handle, o);
-		sumY += o->Accel_Y_RAW;
-		sumZ += o->Accel_Z_RAW;
-		HAL_Delay(10);
-	}
-	o->Accel_Y_Offset = sumY / 100;
-	o->Accel_Z_Offset = sumZ / 100;
+    for (int i = 0; i < N; i++)
+    {
+        MPU6050_Read_Data(handle, o);
+        sum += o->GYRO_X;
+        sumY += o->Accel_Y_RAW;
+        sumZ += o->Accel_Z_RAW;
+        HAL_Delay(2);   // ~1–2kHz là ổn
+    }
+
+    o->GYRO_X_Offset = (float)sum / N;
+    o->Accel_Y_Offset = (float)sumY / N;
+    o->Accel_Z_Offset = (float)sumZ / N;
+    return atan2(
+         o->Accel_Y_Offset,
+        o->Accel_Z_Offset
+    ) * RAD_TO_DEG;
 }

@@ -40,10 +40,10 @@
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
 #define RAD_TO_DEG 			57.2957795
-#define	DELTA				10U
-#define MPU_DELTA			1U
+#define	DELTA				5.0f
+#define MPU_DELTA			0.5f
 #define MPU_DT				((float)MPU_DELTA / 1000.0)
-#define dt_seconds 			((float)DELTA / 1000.0)
+#define DT_SECONDS 			0.005f
 #define MAX_SPEED			150U
 // ms
 /* USER CODE END PD */
@@ -65,11 +65,6 @@ osThreadId ControlTaskHandle;
 osThreadId MPUTaskHandle;
 /* USER CODE BEGIN PV */
 
-typedef struct {
-    int speed;
-    float rpm;
-} LogMsg;
-
 DCmotor motor1 = {
     .PORT_M1 = A1_GPIO_Port, .PIN_M1 = A1_Pin,
     .PORT_M2 = A2_GPIO_Port, .PIN_M2 = A2_Pin,
@@ -83,24 +78,23 @@ DCmotor motor2 = {
     .encoder_tim = &htim4
 };
 //extern USBD_HandleTypeDef hUsbDeviceFS;
-volatile int32_t speed, delta = 0;
-volatile uint_fast8_t update_log;
+volatile int speed = 0, delta = 0;
+volatile uint_fast8_t update_log = 0;
 MPUData mpudata;
-static float_t pre_angle = 0.0f, setpoint = 0.0f;
-float alpha[2] = {0.5f, 0.15f};
+static float_t pre_angle = 0.0f, setpoint = 0.0f, setpoint_physical = 4.8f;
+float alpha[2] = {0.998f, 0.25f};
 
 static float filt_rpm1 	= 0.0f,
 			 filt_rpm2 	= 0.0f,
 			 filt_angle = 0.0f;
 
 PIDParam Ks = {
-    .Kp = 2.2f,
-    .Ki = 1.7f,
+    .Kp = 0.02f,
+    .Ki = 0.00f,
     .Kd = 0.0f,
-	.Kff = 0.75f
+	.Kff = 0.0f
 };
-PIDParam Ka = {0.8, 0.0, 0.05};
-
+PIDParam Ka = {15.68, 0.0, 0.4015};
 
 PIDError angle_error1 = {0};
 PIDError speed_error1 = {0};
@@ -120,7 +114,7 @@ void StartControlTask(void const * argument);
 void StartMPUTask(void const * argument);
 
 /* USER CODE BEGIN PFP */
-
+void Robo_Init();
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -145,7 +139,7 @@ int main(void)
   HAL_Init();
 
   /* USER CODE BEGIN Init */
-  HAL_GPIO_WritePin(GPIOC,LED_BLUE_Pin, GPIO_PIN_SET);
+
   /* USER CODE END Init */
 
   /* Configure the system clock */
@@ -164,27 +158,18 @@ int main(void)
   MX_TIM2_Init();
   /* USER CODE BEGIN 2 */
 
+  HAL_GPIO_WritePin(GPIOC,LED_BLUE_Pin, GPIO_PIN_SET);
   MPU6050_Init(&hi2c1);
   MX_USB_DEVICE_Init();
   // Initialize angle
   MPU6050_Read_Data(&hi2c1, &mpudata);
-
-  pre_angle = atan2(mpudata.Accel_Y_RAW, mpudata.Accel_Z_RAW) * RAD_TO_DEG;
-  setpoint = pre_angle;
-
-  mpudata.Accel_Y_Offset = 0;
-  mpudata.Accel_Y_RAW    = 0;
-  mpudata.Accel_Z_Offset = 0;
-  mpudata.Accel_Z_RAW	 = 0;
-  mpudata.GYRO_X		 = 0;
-
+  Robo_Init();
 
   HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1);
   HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_2);
   HAL_TIM_Encoder_Start(&htim3, TIM_CHANNEL_ALL);
   HAL_TIM_Encoder_Start(&htim4, TIM_CHANNEL_ALL);
-  motor1.last_counter_value = (int16_t)__HAL_TIM_GET_COUNTER(motor1.encoder_tim);
-  motor2.last_counter_value = (int16_t)__HAL_TIM_GET_COUNTER(motor2.encoder_tim);
+
   /* USER CODE END 2 */
 
   /* USER CODE BEGIN RTOS_MUTEX */
@@ -209,11 +194,11 @@ int main(void)
   defaultTaskHandle = osThreadCreate(osThread(defaultTask), NULL);
 
   /* definition and creation of ControlTask */
-  osThreadDef(ControlTask, StartControlTask, osPriorityHigh, 0, 512);
+  osThreadDef(ControlTask, StartControlTask, osPriorityNormal, 0, 512);
   ControlTaskHandle = osThreadCreate(osThread(ControlTask), NULL);
 
   /* definition and creation of MPUTask */
-  osThreadDef(MPUTask, StartMPUTask, osPriorityAboveNormal, 0, 512);
+  osThreadDef(MPUTask, StartMPUTask, osPriorityRealtime, 0, 512);
   MPUTaskHandle = osThreadCreate(osThread(MPUTask), NULL);
 
   /* USER CODE BEGIN RTOS_THREADS */
@@ -368,7 +353,7 @@ static void MX_TIM1_Init(void)
   htim1.Instance = TIM1;
   htim1.Init.Prescaler = 0;
   htim1.Init.CounterMode = TIM_COUNTERMODE_UP;
-  htim1.Init.Period = 8399;
+  htim1.Init.Period = 4199;
   htim1.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
   htim1.Init.RepetitionCounter = 0;
   htim1.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
@@ -443,9 +428,9 @@ static void MX_TIM2_Init(void)
 
   /* USER CODE END TIM2_Init 1 */
   htim2.Instance = TIM2;
-  htim2.Init.Prescaler = 0;
+  htim2.Init.Prescaler = 1;
   htim2.Init.CounterMode = TIM_COUNTERMODE_UP;
-  htim2.Init.Period = 83999;
+  htim2.Init.Period = 41999;
   htim2.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
   htim2.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
   if (HAL_TIM_Base_Init(&htim2) != HAL_OK)
@@ -624,6 +609,34 @@ static void MX_GPIO_Init(void)
 }
 
 /* USER CODE BEGIN 4 */
+void Robo_Init()
+{
+	HAL_GPIO_WritePin(GPIOC, LED_BLUE_Pin, GPIO_PIN_RESET); // Bật đèn báo đang calib
+	HAL_GPIO_WritePin(motor1.PORT_M1, motor1.PIN_M1, GPIO_PIN_SET);
+	HAL_GPIO_WritePin(motor1.PORT_M2, motor1.PIN_M2, GPIO_PIN_SET);
+	HAL_GPIO_WritePin(motor2.PORT_M1, motor2.PIN_M1, GPIO_PIN_SET);
+	HAL_GPIO_WritePin(motor2.PORT_M2, motor2.PIN_M2, GPIO_PIN_SET);
+
+	mpudata.Accel_Y_Offset = 0;
+	mpudata.Accel_Y_RAW    = 0;
+	mpudata.Accel_Z_Offset = 0;
+	mpudata.Accel_Z_RAW	 = 0;
+	mpudata.GYRO_X		 = 0;
+//	setpoint_physical = MPU6050_Calib(&hi2c1, &mpudata); // Robot phải đứng yên thẳng đứng lúc này
+
+	pre_angle = setpoint_physical;
+//	setpoint_physical = 4.0f;
+	angle_error1.prevDerivative =0;
+	angle_error1.integral = 0;
+	angle_error1.prevError = 0;
+	speed_error1.integral = 0;
+	speed_error2.prevDerivative = 0;
+	speed_error2.prevError = 0;
+	speed_error2.integral = 0;
+	motor1.last_counter_value = (int16_t)__HAL_TIM_GET_COUNTER(motor1.encoder_tim);
+	motor2.last_counter_value = (int16_t)__HAL_TIM_GET_COUNTER(motor2.encoder_tim);
+	HAL_GPIO_WritePin(GPIOC, LED_BLUE_Pin, GPIO_PIN_SET); // Tắt đèn báo xong
+}
 /* USER CODE END 4 */
 
 /* USER CODE BEGIN Header_StartDefaultTask */
@@ -657,6 +670,8 @@ void StartDefaultTask(void const * argument)
 void StartControlTask(void const * argument)
 {
   /* USER CODE BEGIN StartControlTask */
+	 float speed_target = 0.0f; // 0
+	 float speed_output = 0.0f;
   /* Infinite loop */
   for(;;)
   {
@@ -677,16 +692,26 @@ void StartControlTask(void const * argument)
 	  		  ////	      // Lọc thông thấp cho RPM
 	  filt_rpm1 = (alpha[1] * current_rpm1) + ((1.0f - alpha[1]) * filt_rpm1);
 	  filt_rpm2 = (alpha[1] * current_rpm2) + ((1.0f - alpha[1]) * filt_rpm2);
-	  		  ////	      // 4. Tính PID điều khiển động cơ
-	  float pwm_req1 = PID_motor_calculate(&Ks, &speed_error1, (float)speed, filt_rpm1, dt_seconds);
-	  float pwm_req2 = PID_motor_calculate(&Ks, &speed_error2, (float)speed, filt_rpm2, dt_seconds);
-	  		  //	      pwm_req1 = 50; pwm_req2 = 20;
-	  DCmotor_Drive(&motor1, pwm_req1);
-	  DCmotor_Drive(&motor2, pwm_req2);
-	  static char tx_buf[CDC_DATA_FS_MAX_PACKET_SIZE];
-	  //		   In ra: Target, Raw1, Filtered1
-	  sprintf(tx_buf, "%d,%.2f,%.2f,%.2f\r\n", speed, filt_rpm2, filt_rpm1,filt_angle);
-	  CDC_Transmit_FS((uint8_t*)tx_buf, strlen(tx_buf));
+// 4. Tính PID điều khiển động cơ
+
+	  float avg_speed = (filt_rpm1 + filt_rpm2) / 2.0f;
+//	  float pwm_req1 = PID_motor_calculate(&Ks, &speed_error1, (float)speed, filt_rpm1, dt_seconds);
+//	  float pwm_req2 = PID_motor_calculate(&Ks, &speed_error2, (float)speed, filt_rpm2, dt_seconds);
+	  speed_output = PID_motor_calculate(&Ks, &speed_error1, speed_target, avg_speed, DT_SECONDS);
+
+	  if (speed_output > 5.0f) speed_output = 5.0f;
+	  if (speed_output < -5.0f) speed_output = -5.0f;
+
+	  setpoint =  setpoint_physical + speed_output;
+//	  pwm_req1 = 50; pwm_req2 = 20;
+//	  DCmotor_Drive(&motor1, pwm_req1);
+//	  DCmotor_Drive(&motor1, speed);
+//	  DCmotor_Drive(&motor2, speed);
+//	  DCmotor_Drive(&motor2, pwm_req2);
+//	  static char tx_buf[CDC_DATA_FS_MAX_PACKET_SIZE];
+//	  //		   In ra: Target, Raw1, Filtered1
+//	  sprintf(tx_buf, "%.2f,%.2f\r\n",setpoint, filt_angle);
+//	  CDC_Transmit_FS((uint8_t*)tx_buf, strlen(tx_buf));
   }
   /* USER CODE END StartControlTask */
 }
@@ -701,7 +726,8 @@ void StartControlTask(void const * argument)
 void StartMPUTask(void const * argument)
 {
   /* USER CODE BEGIN StartMPUTask */
-	float accel_angle;
+  float accel_angle;
+  float pwm;
   /* Infinite loop */
   for(;;)
   {
@@ -709,16 +735,24 @@ void StartMPUTask(void const * argument)
       MPU6050_Read_Data(&hi2c1, &mpudata);
       accel_angle = atan2(mpudata.Accel_Y_RAW, mpudata.Accel_Z_RAW) * RAD_TO_DEG;
 	  filt_angle = alpha[0] * (filt_angle + mpudata.GYRO_X * MPU_DT) + (1.0f - alpha[0]) * accel_angle;
-	  pre_angle = filt_angle;
-	  float sp = PID_motor_calculate(&Ka,
-	                                   &angle_error1,
-	                                   setpoint,
-	                                   filt_angle,
-	                                   MPU_DT);
-//
-	  if (sp > MAX_SPEED) speed = MAX_SPEED;
-	  else if (sp < -MAX_SPEED) speed = -MAX_SPEED;
-	  speed = -sp;
+
+	  pwm = PID_angle_calculate(&Ka,
+	                                 &angle_error1,
+	                                 setpoint,
+	                                 filt_angle,
+	                                 &mpudata,
+	                                 MPU_DT);
+	  if (filt_angle > 45.0f || filt_angle < -45.0f) {
+		  DCmotor_Drive(&motor1, 0);
+		  DCmotor_Drive(&motor2, 0);
+	  }
+	  if (pwm > 100) pwm = 100;
+	  else if (pwm < -100) pwm = -100;
+
+	  DCmotor_Drive(&motor1, -pwm);
+//	  DCmotor_Drive(&motor1, speed);
+//	  DCmotor_Drive(&motor2, speed);
+	  DCmotor_Drive(&motor2, -pwm);
   }
   /* USER CODE END StartMPUTask */
 }
