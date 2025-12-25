@@ -17,7 +17,6 @@ void DCmotor_setSpeed(DCmotor *m, float percent)
     if (percent < 0.0f)   percent = 0.0f;
 
     // Giả sử động cơ cần ít nhất 15% PWM để bắt đầu quay (cần thực nghiệm)
-    float min_duty =3.0f;
 
     uint32_t arr = m->pwm_tim->Init.Period;
     uint32_t pulse = 0;
@@ -46,9 +45,14 @@ void DCmotor_setDir(DCmotor *m, uint8_t dir)
         HAL_GPIO_WritePin(m->PORT_M1, m->PIN_M1, GPIO_PIN_SET);
         HAL_GPIO_WritePin(m->PORT_M2, m->PIN_M2, GPIO_PIN_RESET);
     }
-    else // DC_BACKWARD
+    else if (dir == DC_BACKWARD)// DC_BACKWARD
     {
         HAL_GPIO_WritePin(m->PORT_M1, m->PIN_M1, GPIO_PIN_RESET);
+        HAL_GPIO_WritePin(m->PORT_M2, m->PIN_M2, GPIO_PIN_SET);
+    }
+    else
+    {
+        HAL_GPIO_WritePin(m->PORT_M1, m->PIN_M1, GPIO_PIN_SET);
         HAL_GPIO_WritePin(m->PORT_M2, m->PIN_M2, GPIO_PIN_SET);
     }
 }
@@ -64,8 +68,11 @@ void DCmotor_Drive(DCmotor *m, float pwm_duty)
     // Kẹp giá trị trong khoảng -100 đến 100
     if (pwm_duty > 100.0f) pwm_duty = 100.0f;
     if (pwm_duty < -100.0f) pwm_duty = -100.0f;
-
-    if (pwm_duty >= 0.0f)
+    if (pwm_duty == 0.0f)
+    {
+    	DCmotor_setDir(m, DC_STOP);
+    }
+    if (pwm_duty > 0.0f)
     {
         DCmotor_setDir(m, DC_FORWARD);
         DCmotor_setSpeed(m, pwm_duty);

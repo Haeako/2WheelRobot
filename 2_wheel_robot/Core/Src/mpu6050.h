@@ -40,6 +40,6 @@ typedef struct
 void MPU6050_Init(I2C_HandleTypeDef *handle);
 void MPU6050_Read_Accel(I2C_HandleTypeDef *handle, volatile MPUData *d);
 void MPU6050_Read_Data(I2C_HandleTypeDef *handle, volatile MPUData *d);
-float MPU6050_Calib(I2C_HandleTypeDef *handle, MPUData *o);
+void MPU6050_Calib(I2C_HandleTypeDef *handle, MPUData *o);
 //void MPU6050
 #endif /* SRC_MPU6050_H_ */

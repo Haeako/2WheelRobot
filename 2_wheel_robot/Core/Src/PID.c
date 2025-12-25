@@ -10,6 +10,9 @@ float PID_angle_calculate(PIDParam *k, PIDError *err, float setpoint, float curr
 {
     float P, D;
     float error = setpoint - current;
+    if (fabsf(error) < 0.03f) {
+    	error = 0;
+    }
     err->prevError = error;
 
     // --- 1. SỬA LỖI TRỄ PHA ---

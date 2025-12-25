@@ -19,7 +19,6 @@
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
 #include "cmsis_os.h"
-#include "usb_device.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
@@ -27,9 +26,11 @@
 #include "pid.h"
 #include "DCmotor.h"
 #include "stdio.h"
-#include "usbd_cdc_if.h"
-#include "send_data.h"
+#include <string.h>
+//#include "usbd_cdc_if.h"
+//#include "send_data.h"
 #include <math.h>
+#include <stdlib.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -40,10 +41,11 @@
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
 #define RAD_TO_DEG 			57.2957795
-#define	DELTA				5.0f
-#define MPU_DELTA			0.5f
+#define	SPEED_DELTA			5.0f
+#define MPU_DELTA			1.0f
 #define MPU_DT				((float)MPU_DELTA / 1000.0)
-#define DT_SECONDS 			0.005f
+#define SPEED_DT 			((float)SPEED_DELTA/ 1000.0)
+
 #define MAX_SPEED			150U
 // ms
 /* USER CODE END PD */
@@ -60,9 +62,13 @@ TIM_HandleTypeDef htim2;
 TIM_HandleTypeDef htim3;
 TIM_HandleTypeDef htim4;
 
+UART_HandleTypeDef huart6;
+
 osThreadId defaultTaskHandle;
-osThreadId ControlTaskHandle;
+osThreadId OutterLoopTaskHandle;
 osThreadId MPUTaskHandle;
+osThreadId RxTaskHandle;
+osMessageQId uartQueueHandle;
 /* USER CODE BEGIN PV */
 
 DCmotor motor1 = {
@@ -78,23 +84,29 @@ DCmotor motor2 = {
     .encoder_tim = &htim4
 };
 //extern USBD_HandleTypeDef hUsbDeviceFS;
+#define RX_BUF_SIZE 64
+uint8_t RxDMA_Buffer[RX_BUF_SIZE];
+uint8_t MainRxBuffer[RX_BUF_SIZE];
+
+float remote_speed_target = 30.0f;
 volatile int speed = 0, delta = 0;
 volatile uint_fast8_t update_log = 0;
 MPUData mpudata;
-static float_t pre_angle = 0.0f, setpoint = 0.0f, setpoint_physical = 4.8f;
-float alpha[2] = {0.998f, 0.25f};
+float speed_target =0.0f;
+static float_t pre_angle = 0.0f, setpoint = 0.0f, setpoint_physical = 2.8f;
+float alpha[2] = {0.998f, 0.15f};
 
 static float filt_rpm1 	= 0.0f,
 			 filt_rpm2 	= 0.0f,
 			 filt_angle = 0.0f;
 
 PIDParam Ks = {
-    .Kp = 0.02f,
-    .Ki = 0.00f,
+    .Kp = 0.13f,
+    .Ki = 0.04f,
     .Kd = 0.0f,
-	.Kff = 0.0f
+    .Kff = 0.0f
 };
-PIDParam Ka = {15.68, 0.0, 0.4015};
+PIDParam Ka = {13.823, 0.005, 0.50005};
 
 PIDError angle_error1 = {0};
 PIDError speed_error1 = {0};
@@ -109,9 +121,11 @@ static void MX_TIM1_Init(void);
 static void MX_TIM3_Init(void);
 static void MX_TIM4_Init(void);
 static void MX_TIM2_Init(void);
+static void MX_USART6_UART_Init(void);
 void StartDefaultTask(void const * argument);
-void StartControlTask(void const * argument);
+void StartOutterLoopTask(void const * argument);
 void StartMPUTask(void const * argument);
+void StartRxTask(void const * argument);
 
 /* USER CODE BEGIN PFP */
 void Robo_Init();
@@ -156,11 +170,14 @@ int main(void)
   MX_TIM3_Init();
   MX_TIM4_Init();
   MX_TIM2_Init();
+  MX_USART6_UART_Init();
   /* USER CODE BEGIN 2 */
 
+  HAL_UARTEx_ReceiveToIdle_DMA(&huart6, RxDMA_Buffer, RX_BUF_SIZE);
+  __HAL_DMA_DISABLE_IT(huart6.hdmarx, DMA_IT_HT);
   HAL_GPIO_WritePin(GPIOC,LED_BLUE_Pin, GPIO_PIN_SET);
   MPU6050_Init(&hi2c1);
-  MX_USB_DEVICE_Init();
+//  MX_USB_DEVICE_Init();
   // Initialize angle
   MPU6050_Read_Data(&hi2c1, &mpudata);
   Robo_Init();
@@ -184,6 +201,11 @@ int main(void)
   /* start timers, add new ones, ... */
   /* USER CODE END RTOS_TIMERS */
 
+  /* Create the queue(s) */
+  /* definition and creation of uartQueue */
+  osMessageQDef(uartQueue, 16, uint16_t);
+  uartQueueHandle = osMessageCreate(osMessageQ(uartQueue), NULL);
+
   /* USER CODE BEGIN RTOS_QUEUES */
   /* add queues, ... */
   /* USER CODE END RTOS_QUEUES */
@@ -193,13 +215,17 @@ int main(void)
   osThreadDef(defaultTask, StartDefaultTask, osPriorityNormal, 0, 128);
   defaultTaskHandle = osThreadCreate(osThread(defaultTask), NULL);
 
-  /* definition and creation of ControlTask */
-  osThreadDef(ControlTask, StartControlTask, osPriorityNormal, 0, 512);
-  ControlTaskHandle = osThreadCreate(osThread(ControlTask), NULL);
+  /* definition and creation of OutterLoopTask */
+  osThreadDef(OutterLoopTask, StartOutterLoopTask, osPriorityHigh, 0, 512);
+  OutterLoopTaskHandle = osThreadCreate(osThread(OutterLoopTask), NULL);
 
   /* definition and creation of MPUTask */
   osThreadDef(MPUTask, StartMPUTask, osPriorityRealtime, 0, 512);
   MPUTaskHandle = osThreadCreate(osThread(MPUTask), NULL);
+
+  /* definition and creation of RxTask */
+  osThreadDef(RxTask, StartRxTask, osPriorityNormal, 0, 128);
+  RxTaskHandle = osThreadCreate(osThread(RxTask), NULL);
 
   /* USER CODE BEGIN RTOS_THREADS */
   /* add threads, ... */
@@ -220,7 +246,7 @@ int main(void)
 //		  MPU6050_Read_Data(&hi2c1, &mpudata);
 //
 ////		  uint32_t previousWakeTime = osKernelSysTick();
-////		  PID_motor_calculate(&Ka, &angle_error1, setpoint, filt_angle, dt_seconds);
+////		  PID_motor_calculate(&Ka, &angle_error1, setpoint, filt_angle,SPEED_DT);
 ////		  speed = 10; // 50 RPM
 //		  // 3. Tính toán tốc độ (RPM)
 //		  int32_t delta_tick1 = DCmotor_getEncoder(&motor1);
@@ -234,8 +260,8 @@ int main(void)
 //		  filt_rpm1 = (alpha[1] * current_rpm1) + ((1.0f - alpha[1]) * filt_rpm1);
 //		  filt_rpm2 = (alpha[1] * current_rpm2) + ((1.0f - alpha[1]) * filt_rpm2);
 //		  ////	      // 4. Tính PID điều khiển động cơ
-//		  float pwm_req1 = PID_motor_calculate(&Ks, &speed_error1, (float)speed, filt_rpm1, dt_seconds);
-//		  float pwm_req2 = PID_motor_calculate(&Ks, &speed_error2, (float)speed, filt_rpm2, dt_seconds);
+//		  float pwm_req1 = PID_motor_calculate(&Ks, &speed_error1, (float)speed, filt_rpm1,SPEED_DT);
+//		  float pwm_req2 = PID_motor_calculate(&Ks, &speed_error2, (float)speed, filt_rpm2,SPEED_DT);
 //		  //	      pwm_req1 = 50; pwm_req2 = 20;
 //		  DCmotor_Drive(&motor1, pwm_req1);
 //		  DCmotor_Drive(&motor2, pwm_req2);
@@ -353,7 +379,7 @@ static void MX_TIM1_Init(void)
   htim1.Instance = TIM1;
   htim1.Init.Prescaler = 0;
   htim1.Init.CounterMode = TIM_COUNTERMODE_UP;
-  htim1.Init.Period = 4199;
+  htim1.Init.Period = 5250;
   htim1.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
   htim1.Init.RepetitionCounter = 0;
   htim1.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
@@ -428,9 +454,9 @@ static void MX_TIM2_Init(void)
 
   /* USER CODE END TIM2_Init 1 */
   htim2.Instance = TIM2;
-  htim2.Init.Prescaler = 1;
+  htim2.Init.Prescaler = 0;
   htim2.Init.CounterMode = TIM_COUNTERMODE_UP;
-  htim2.Init.Period = 41999;
+  htim2.Init.Period = 83999;
   htim2.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
   htim2.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
   if (HAL_TIM_Base_Init(&htim2) != HAL_OK)
@@ -553,6 +579,39 @@ static void MX_TIM4_Init(void)
 }
 
 /**
+  * @brief USART6 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_USART6_UART_Init(void)
+{
+
+  /* USER CODE BEGIN USART6_Init 0 */
+
+  /* USER CODE END USART6_Init 0 */
+
+  /* USER CODE BEGIN USART6_Init 1 */
+
+  /* USER CODE END USART6_Init 1 */
+  huart6.Instance = USART6;
+  huart6.Init.BaudRate = 115200;
+  huart6.Init.WordLength = UART_WORDLENGTH_8B;
+  huart6.Init.StopBits = UART_STOPBITS_1;
+  huart6.Init.Parity = UART_PARITY_NONE;
+  huart6.Init.Mode = UART_MODE_TX_RX;
+  huart6.Init.HwFlowCtl = UART_HWCONTROL_NONE;
+  huart6.Init.OverSampling = UART_OVERSAMPLING_16;
+  if (HAL_UART_Init(&huart6) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN USART6_Init 2 */
+
+  /* USER CODE END USART6_Init 2 */
+
+}
+
+/**
   * @brief GPIO Initialization Function
   * @param None
   * @retval None
@@ -622,7 +681,7 @@ void Robo_Init()
 	mpudata.Accel_Z_Offset = 0;
 	mpudata.Accel_Z_RAW	 = 0;
 	mpudata.GYRO_X		 = 0;
-//	setpoint_physical = MPU6050_Calib(&hi2c1, &mpudata); // Robot phải đứng yên thẳng đứng lúc này
+	MPU6050_Calib(&hi2c1, &mpudata); // Robot phải đứng yên thẳng đứng lúc này
 
 	pre_angle = setpoint_physical;
 //	setpoint_physical = 4.0f;
@@ -637,6 +696,26 @@ void Robo_Init()
 	motor2.last_counter_value = (int16_t)__HAL_TIM_GET_COUNTER(motor2.encoder_tim);
 	HAL_GPIO_WritePin(GPIOC, LED_BLUE_Pin, GPIO_PIN_SET); // Tắt đèn báo xong
 }
+
+
+void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
+{
+    if (huart->Instance == USART6)
+    {
+        // 1. Copy dữ liệu sang buffer tạm để xử lý
+        memcpy(MainRxBuffer, RxDMA_Buffer, Size);
+        MainRxBuffer[Size] = '\0'; // Thêm ký tự kết thúc chuỗi
+
+        // 2. Đánh thức Task xử lý lệnh
+        BaseType_t xHigherPriorityTaskWoken = pdFALSE;
+        vTaskNotifyGiveFromISR(RxTaskHandle, &xHigherPriorityTaskWoken);
+        portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
+
+        // 3. Tiếp tục chờ lần nhận tiếp theo
+        HAL_UARTEx_ReceiveToIdle_DMA(&huart6, RxDMA_Buffer, RX_BUF_SIZE);
+        __HAL_DMA_DISABLE_IT(huart6.hdmarx, DMA_IT_HT);
+    }
+}
 /* USER CODE END 4 */
 
 /* USER CODE BEGIN Header_StartDefaultTask */
@@ -648,8 +727,6 @@ void Robo_Init()
 /* USER CODE END Header_StartDefaultTask */
 void StartDefaultTask(void const * argument)
 {
-  /* init code for USB_DEVICE */
-  MX_USB_DEVICE_Init();
   /* USER CODE BEGIN 5 */
   HAL_TIM_Base_Start_IT(&htim2);
   /* Infinite loop */
@@ -660,18 +737,17 @@ void StartDefaultTask(void const * argument)
   /* USER CODE END 5 */
 }
 
-/* USER CODE BEGIN Header_StartControlTask */
+/* USER CODE BEGIN Header_StartOutterLoopTask */
 /**
-* @brief Function implementing the ControlTask thread.
+* @brief Function implementing the OutterLoopTask thread.
 * @param argument: Not used
 * @retval None
 */
-/* USER CODE END Header_StartControlTask */
-void StartControlTask(void const * argument)
+/* USER CODE END Header_StartOutterLoopTask */
+void StartOutterLoopTask(void const * argument)
 {
-  /* USER CODE BEGIN StartControlTask */
-	 float speed_target = 0.0f; // 0
-	 float speed_output = 0.0f;
+  /* USER CODE BEGIN StartOutterLoopTask */
+  float bias = 0.0f;
   /* Infinite loop */
   for(;;)
   {
@@ -679,15 +755,15 @@ void StartControlTask(void const * argument)
 //	  MPU6050_Read_Data(&hi2c1, &mpudata);
 
 	  //		  uint32_t previousWakeTime = osKernelSysTick();
-	  //		  PID_motor_calculate(&Ka, &angle_error1, setpoint, filt_angle, dt_seconds);
+	  //		  PID_motor_calculate(&Ka, &angle_error1, setpoint, filt_angle,SPEED_DT);
 	  //		  speed = 10; // 50 RPM
 	  		  // 3. Tính toán tốc độ (RPM)
 	  int32_t delta_tick1 = DCmotor_getEncoder(&motor1);
 	  int32_t delta_tick2 = DCmotor_getEncoder(&motor2);
 	  		  //////	      delta = delta_tick1 ;
 	  		  ////	      // Kiểm tra TICK_P_REV đã define chưa
-	  float current_rpm1 = ((float)delta_tick1 / TICK_P_REV) * (60000.0f / DELTA);
-	  float current_rpm2 = ((float)delta_tick2 / TICK_P_REV) * (60000.0f / DELTA);
+	  float current_rpm1 = ((float)delta_tick1 / TICK_P_REV) * (60000.0f / SPEED_DELTA);
+	  float current_rpm2 = ((float)delta_tick2 / TICK_P_REV) * (60000.0f / SPEED_DELTA);
 	  		  //	      speed = -1;
 	  		  ////	      // Lọc thông thấp cho RPM
 	  filt_rpm1 = (alpha[1] * current_rpm1) + ((1.0f - alpha[1]) * filt_rpm1);
@@ -695,14 +771,14 @@ void StartControlTask(void const * argument)
 // 4. Tính PID điều khiển động cơ
 
 	  float avg_speed = (filt_rpm1 + filt_rpm2) / 2.0f;
-//	  float pwm_req1 = PID_motor_calculate(&Ks, &speed_error1, (float)speed, filt_rpm1, dt_seconds);
-//	  float pwm_req2 = PID_motor_calculate(&Ks, &speed_error2, (float)speed, filt_rpm2, dt_seconds);
-	  speed_output = PID_motor_calculate(&Ks, &speed_error1, speed_target, avg_speed, DT_SECONDS);
+//	  float pwm_req1 = PID_motor_calculate(&Ks, &speed_error1, (float)speed, filt_rpm1,SPEED_DT);
+//	  float pwm_req2 = PID_motor_calculate(&Ks, &speed_error2, (float)speed, filt_rpm2,SPEED_DT);
+	  bias = PID_motor_calculate(&Ks, &speed_error1, speed_target, avg_speed,SPEED_DT);
 
-	  if (speed_output > 5.0f) speed_output = 5.0f;
-	  if (speed_output < -5.0f) speed_output = -5.0f;
-
-	  setpoint =  setpoint_physical + speed_output;
+	  if (bias > 15.0f) bias = 15.0f;
+	  if (bias < -15.0f) bias = -15.0f;
+//	  bias = 0;
+	  setpoint =  setpoint_physical + bias;
 //	  pwm_req1 = 50; pwm_req2 = 20;
 //	  DCmotor_Drive(&motor1, pwm_req1);
 //	  DCmotor_Drive(&motor1, speed);
@@ -713,7 +789,7 @@ void StartControlTask(void const * argument)
 //	  sprintf(tx_buf, "%.2f,%.2f\r\n",setpoint, filt_angle);
 //	  CDC_Transmit_FS((uint8_t*)tx_buf, strlen(tx_buf));
   }
-  /* USER CODE END StartControlTask */
+  /* USER CODE END StartOutterLoopTask */
 }
 
 /* USER CODE BEGIN Header_StartMPUTask */
@@ -734,7 +810,8 @@ void StartMPUTask(void const * argument)
       ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
       MPU6050_Read_Data(&hi2c1, &mpudata);
       accel_angle = atan2(mpudata.Accel_Y_RAW, mpudata.Accel_Z_RAW) * RAD_TO_DEG;
-	  filt_angle = alpha[0] * (filt_angle + mpudata.GYRO_X * MPU_DT) + (1.0f - alpha[0]) * accel_angle;
+//      mpudata.GYRO_X -= mpudata.GYRO_X_Offset;
+      filt_angle = alpha[0] * (filt_angle + mpudata.GYRO_X * MPU_DT) + (1.0f - alpha[0]) * accel_angle;
 
 	  pwm = PID_angle_calculate(&Ka,
 	                                 &angle_error1,
@@ -742,19 +819,57 @@ void StartMPUTask(void const * argument)
 	                                 filt_angle,
 	                                 &mpudata,
 	                                 MPU_DT);
-	  if (filt_angle > 45.0f || filt_angle < -45.0f) {
-		  DCmotor_Drive(&motor1, 0);
-		  DCmotor_Drive(&motor2, 0);
-	  }
+
+
+//	  if (filt_angle > 45.0f || filt_angle < -45.0f) {
+//		  DCmotor_Drive(&motor1, 0);
+//		  DCmotor_Drive(&motor2, 0);
+//	  }
 	  if (pwm > 100) pwm = 100;
 	  else if (pwm < -100) pwm = -100;
 
-	  DCmotor_Drive(&motor1, -pwm);
+	  DCmotor_Drive(&motor1, -(pwm));
 //	  DCmotor_Drive(&motor1, speed);
 //	  DCmotor_Drive(&motor2, speed);
-	  DCmotor_Drive(&motor2, -pwm);
+	  DCmotor_Drive(&motor2, -(pwm));
   }
   /* USER CODE END StartMPUTask */
+}
+
+/* USER CODE BEGIN Header_StartRxTask */
+/**
+* @brief Function implementing the RxTask thread.
+* @param argument: Not used
+* @retval None
+*/
+/* USER CODE END Header_StartRxTask */
+void StartRxTask(void const * argument)
+{
+  /* USER CODE BEGIN StartRxTask */
+  /* Infinite loop */
+	  for(;;)
+	  {
+	    // Chờ tín hiệu từ ngắt UART (không tốn tài nguyên khi đợi)
+	    if (ulTaskNotifyTake(pdTRUE, portMAX_DELAY) > 0)
+	    {
+	        // Kiểm tra xem chuỗi có bắt đầu bằng "SPD:" không
+	        char *ptr = strstr((char*)MainRxBuffer, "SPD:");
+	        if (ptr != NULL)
+	        {
+	            // Trích xuất giá trị số sau dấu ":"
+	            // ptr + 4 vì "SPD:" có 4 ký tự
+	            float new_speed = atof(ptr + 4);
+
+	            // Giới hạn tốc độ để an toàn (ví dụ max 100 RPM)
+	            if (new_speed > 100.0f) new_speed = 100.0f;
+	            if (new_speed < -100.0f) new_speed = -100.0f;
+
+	            // Cập nhật vào biến speed_target mà OutterLoopTask đang dùng
+	            speed_target = new_speed;
+	        }
+	    }
+	  }
+  /* USER CODE END StartRxTask */
 }
 
 /**
@@ -779,10 +894,10 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
 			vTaskNotifyGiveFromISR(MPUTaskHandle, &hpw);
 
 			// Notify Control Task (10Hz - Every 10 ticks)
-			if (tick_div >= 10)
+			if (tick_div >= 5)
 			{
 				tick_div = 0;
-				vTaskNotifyGiveFromISR(ControlTaskHandle, &hpw);
+				vTaskNotifyGiveFromISR(OutterLoopTaskHandle, &hpw);
 			}
 
 			portYIELD_FROM_ISR(hpw);

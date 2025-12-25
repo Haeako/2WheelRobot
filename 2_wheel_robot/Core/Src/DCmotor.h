@@ -10,6 +10,7 @@
 #define TICK_P_ROUND	11.0f
 #define	DIAMETER		0.004
 #define TICK_P_REV		1980
+#define DC_STOP			2
 
 typedef struct {
     GPIO_TypeDef *PORT_M1;
