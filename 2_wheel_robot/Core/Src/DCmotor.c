@@ -2,98 +2,111 @@
  * DCmotor.c
  *
  *  Created on: Dec 5, 2025
- *      Author: LENOVO
+ *      Author: Haeako
  */
 
 #include "DCmotor.h"
 
-
-// ------------------------------------------------------
-// Set PWM duty (0–100%)
-// ------------------------------------------------------
-void DCmotor_setSpeed(DCmotor *m, float percent)
+/**
+ * @brief   Set PWM duty cycle for DC motor
+ * @param   pMotor      Pointer to DCmotor structure
+ * @param   duty_cycle  Duty cycle in percentage (0.0f - 100.0f)
+ */
+void DCmotor_setSpeed(DCmotor *pMotor, float duty_cycle)
 {
-    if (percent > 100.0f) percent = 100.0f;
-    if (percent < 0.0f)   percent = 0.0f;
+    if (pMotor == NULL) return;
 
-    // Giả sử động cơ cần ít nhất 15% PWM để bắt đầu quay (cần thực nghiệm)
+    /* Clamp duty cycle */
+    if (duty_cycle > MAX_DUTY) duty_cycle = MAX_DUTY;
+    if (duty_cycle < MIN_DUTY) duty_cycle = MIN_DUTY;
 
-    uint32_t arr = m->pwm_tim->Init.Period;
-    uint32_t pulse = 0;
+    uint32_t arr = pMotor->pwm_tim->Init.Period;
 
-    if (percent > 0.0f)
-    {
-        // Map từ 0-100% thành min_duty-100%
-//        float output_curve = min_duty + (percent * (100.0f - min_duty) / 100.0f);
-        pulse = (uint32_t)((percent * arr) / 100.0f);
-    }
-    else
-    {
-        pulse = 0;
-    }
+    uint32_t pulse_width = (uint32_t)((duty_cycle * arr) / 100.0f);
 
-    __HAL_TIM_SET_COMPARE(m->pwm_tim, m->pwm_channel, pulse);
-}
-
-// ------------------------------------------------------
-// Set direction pins
-// ------------------------------------------------------
-void DCmotor_setDir(DCmotor *m, uint8_t dir)
-{
-    if (dir == DC_FORWARD)
-    {
-        HAL_GPIO_WritePin(m->PORT_M1, m->PIN_M1, GPIO_PIN_SET);
-        HAL_GPIO_WritePin(m->PORT_M2, m->PIN_M2, GPIO_PIN_RESET);
-    }
-    else if (dir == DC_BACKWARD)// DC_BACKWARD
-    {
-        HAL_GPIO_WritePin(m->PORT_M1, m->PIN_M1, GPIO_PIN_RESET);
-        HAL_GPIO_WritePin(m->PORT_M2, m->PIN_M2, GPIO_PIN_SET);
-    }
-    else
-    {
-        HAL_GPIO_WritePin(m->PORT_M1, m->PIN_M1, GPIO_PIN_SET);
-        HAL_GPIO_WritePin(m->PORT_M2, m->PIN_M2, GPIO_PIN_SET);
-    }
+    __HAL_TIM_SET_COMPARE(pMotor->pwm_tim,
+                          pMotor->pwm_channel,
+                          pulse_width);
 }
 
 
-// ------------------------------------------------------
-// Drive motor with signed speed (PID output)
-// speed >= 0 → forward
-// speed < 0 → backward
-// ------------------------------------------------------
-void DCmotor_Drive(DCmotor *m, float pwm_duty)
+/**
+ * @brief   Set motor direction
+ * @param   pMotor  Pointer to DCmotor structure
+ * @param   dir     Motor direction
+ */
+void DCmotor_setDir(DCmotor *pMotor, DC_Direction_t dir)
 {
-    // Kẹp giá trị trong khoảng -100 đến 100
-    if (pwm_duty > 100.0f) pwm_duty = 100.0f;
-    if (pwm_duty < -100.0f) pwm_duty = -100.0f;
+    if (pMotor == NULL) return;
+
+    switch (dir)
+    {
+        case DC_FORWARD:
+            HAL_GPIO_WritePin(pMotor->PORT_M1, pMotor->PIN_M1, GPIO_PIN_SET);
+            HAL_GPIO_WritePin(pMotor->PORT_M2, pMotor->PIN_M2, GPIO_PIN_RESET);
+            break;
+
+        case DC_BACKWARD:
+            HAL_GPIO_WritePin(pMotor->PORT_M1, pMotor->PIN_M1, GPIO_PIN_RESET);
+            HAL_GPIO_WritePin(pMotor->PORT_M2, pMotor->PIN_M2, GPIO_PIN_SET);
+            break;
+
+        case DC_STOP:
+        default:
+            HAL_GPIO_WritePin(pMotor->PORT_M1, pMotor->PIN_M1, GPIO_PIN_RESET);
+            HAL_GPIO_WritePin(pMotor->PORT_M2, pMotor->PIN_M2, GPIO_PIN_RESET);
+            break;
+    }
+}
+
+
+/**
+ * @brief   Drive motor with signed PWM value
+ * @param   pMotor      Pointer to DCmotor structure
+ * @param   pwm_duty    Range: -100.0f to 100.0f
+ */
+void DCmotor_Drive(DCmotor *pMotor, float pwm_duty)
+{
+    if (pMotor == NULL) return;
+
+    /* Clamp input */
+    if (pwm_duty > MAX_DUTY)  pwm_duty = MAX_DUTY;
+    if (pwm_duty < -MAX_DUTY) pwm_duty = -MAX_DUTY;
+
     if (pwm_duty == 0.0f)
     {
-    	DCmotor_setDir(m, DC_STOP);
+        DCmotor_setDir(pMotor, DC_STOP);
+        DCmotor_setSpeed(pMotor, 0);
     }
-    if (pwm_duty > 0.0f)
+    else if (pwm_duty > 0.0f)
     {
-        DCmotor_setDir(m, DC_FORWARD);
-        DCmotor_setSpeed(m, pwm_duty);
+        DCmotor_setDir(pMotor, DC_FORWARD);
+        DCmotor_setSpeed(pMotor, pwm_duty);
     }
     else
     {
-        DCmotor_setDir(m, DC_BACKWARD);
-        DCmotor_setSpeed(m, -pwm_duty); // Lấy giá trị dương cho PWM
+        DCmotor_setDir(pMotor, DC_BACKWARD);
+        DCmotor_setSpeed(pMotor, -pwm_duty);
     }
 }
 
-// ------------------------------------------------------
-// Read encoder counter (TIMx CNT register)
-// ------------------------------------------------------
-int16_t DCmotor_getEncoder(DCmotor *m)
+
+/**
+ * @brief   Get incremental encoder count since last call
+ * @param   pMotor  Pointer to DCmotor structure
+ * @return  Encoder delta count
+ */
+int16_t DCmotor_getEncoder(DCmotor *pMotor)
 {
-	int16_t current_cnt = (int16_t)__HAL_TIM_GET_COUNTER(m->encoder_tim);
-    int16_t delta = current_cnt - m->last_counter_value;
-    m->last_counter_value = current_cnt;
-    // Xử lý tràn số (Overflow/Underflow) tự động nhờ tính chất số nguyên int16_t
-    // Ví dụ: curr = -32000, last = 32000 -> diff vẫn tính đúng khoảng cách
+    if (pMotor == NULL) return 0;
+
+    int16_t current_cnt =
+        (int16_t)__HAL_TIM_GET_COUNTER(pMotor->encoder_tim);
+
+    int16_t delta =
+        current_cnt - pMotor->last_counter_value;
+
+    pMotor->last_counter_value = current_cnt;
 
     return delta;
 }

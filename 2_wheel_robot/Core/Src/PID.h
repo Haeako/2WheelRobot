@@ -1,21 +1,45 @@
-#ifndef PID_H
-#define PID_H
-#include "mpu6050.h"
+#ifndef PID_H_
+#define PID_H_
 
-typedef struct {
+#include <stdint.h>
+
+typedef struct
+{
     float Kp;
     float Ki;
     float Kd;
     float Kff;
+
 } PIDParam;
 
-typedef struct {
+typedef struct
+{
     float prevError;
     float integral;
-    float prevDerivative;
-} PIDError;
+    float derivative;
 
-float PID_calculate(PIDParam *k, PIDError *err, float setpoint, float current, float dt);
-float PID_motor_calculate(PIDParam *k, PIDError *err, float setpoint, float current, float dt);
-float PID_angle_calculate(PIDParam *k, PIDError *err, float setpoint, float current, MPUData *mpudata, float dt);
+} PIDState;
+
+typedef struct
+{
+    float alpha;
+    float gyroFiltered;
+
+} GyroFilterState;
+
+float PID_Angle_Update(PIDParam *k,
+                       PIDState *state,
+                       GyroFilterState *filter,
+                       float setpoint,
+                       float angle,
+                       float gyro);
+
+float PID_Motor_Update(PIDParam *k,
+                       PIDState *state,
+                       float setpoint,
+                       float current,
+                       float dt);
+
+void PID_Reset(PIDState *state);
+
 #endif
