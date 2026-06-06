@@ -19,7 +19,8 @@
 ## 🧠 System Overview
 
 The robot operates on a **Cascade PID** principle (two control loops):
-
+### Schematics:
+![Schematics](images/overview.jpg)
 ```
 [ Outer Loop - Speed PID ]
     Read encoders → compute RPM → Speed PID → output angle bias
