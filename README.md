@@ -1,5 +1,5 @@
-# 🤖 2-Wheel Self-Balancing Robot
-
+# 🤖 2-Wheel Self-Balancing Robot 
+## Video Demo: [Here](asset/video.mp4)
 > A self-balancing two-wheeled robot built on STM32F401 + MPU6050, controlled by a Cascade PID (dual-loop PID) algorithm.
 
 ---
@@ -8,9 +8,9 @@
 
 <!-- Add your robot photos here -->
 
-| Overview | Front | Back |
+| Front | Side | Back |
 |:-:|:-:|:-:|
-| ![Overview](images/overview.jpg) | ![Front](images/front.jpg) | ![Back](images/back.jpg) |
+| ![Overview](asset/front.jpg) | ![Front](asset/side.jpg) | ![Back](asset/back.jpg) |
 
 <!-- Place your images in the images/ folder and rename them to match the filenames above -->
 
@@ -20,7 +20,7 @@
 
 The robot operates on a **Cascade PID** principle (two control loops):
 ### Schematics:
-![Schematics](images/overview.jpg)
+![Schematics](asset/schematic.png)
 ```
 [ Outer Loop - Speed PID ]
     Read encoders → compute RPM → Speed PID → output angle bias
